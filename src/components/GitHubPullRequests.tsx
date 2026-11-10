@@ -9,6 +9,9 @@ import {
   type PullRequestDetail as PullRequestDetailData,
 } from "../api/github";
 import type { AccessTokenProvider } from "../api/client";
+import { GitHubLoading } from "./GitHubLoading";
+import { MarkdownContent } from "./MarkdownContent";
+import { PullRequestDiff } from "./PullRequestDiff";
 
 interface GitHubPullRequestsProps {
   getAccessToken?: AccessTokenProvider;
@@ -56,6 +59,25 @@ function StatusBadge({ value }: { value: string | null }) {
   return <span className={`github-badge github-badge-${normalized}`}>{value ?? "Unknown"}</span>;
 }
 
+function PullRequestStateBadge({
+  state,
+  merged,
+}: {
+  state: string;
+  merged: boolean;
+}) {
+  const label = merged ? "MERGED" : state;
+  return <span className={`github-badge github-state-${label.toLowerCase()}`}>{label}</span>;
+}
+
+function BranchName({ name, kind }: { name: string; kind: "head" | "base" }) {
+  return (
+    <span className={`github-branch github-branch-${kind}`}>
+      <code>{name}</code>
+    </span>
+  );
+}
+
 function PullRequestCard({
   pullRequest,
 }: {
@@ -68,16 +90,23 @@ function PullRequestCard({
     >
       <div className="github-pr-card-heading">
         <div>
-          <span className="github-pr-number">
+            <span className="github-pr-number">
             {pullRequest.repo} #{pullRequest.number}
           </span>
           <h3>{pullRequest.title}</h3>
         </div>
-        <StatusBadge value={pullRequest.reviewDecision} />
+          <div className="github-card-badges">
+            <PullRequestStateBadge state={pullRequest.state} merged={pullRequest.merged} />
+            <StatusBadge value={pullRequest.reviewDecision} />
+          </div>
       </div>
       <div className="github-pr-meta">
-        <span>{pullRequest.author?.login ?? "Unknown author"}</span>
-        <span>{pullRequest.headRef} → {pullRequest.baseRef}</span>
+          <span>{pullRequest.author?.login ?? "Unknown author"}</span>
+          <span className="github-branch-pair">
+            <BranchName name={pullRequest.headRef} kind="head" />
+            <span aria-hidden="true">→</span>
+            <BranchName name={pullRequest.baseRef} kind="base" />
+          </span>
         <span>Updated {formatDate(pullRequest.updatedAt)}</span>
       </div>
       <div className="github-pr-card-footer">
@@ -109,6 +138,7 @@ function PullRequestList({ getAccessToken }: GitHubPullRequestsProps) {
   const { repositories, loading: reposLoading, error: reposError } =
     useGitHubRepositories(getAccessToken);
   const [searchParams, setSearchParams] = useSearchParams();
+  const [repositorySearch, setRepositorySearch] = useState("");
   const [selectedRepo, setSelectedRepo] = useState("");
   const [state, setState] = useState("open");
   const [after, setAfter] = useState<string | null>(null);
@@ -167,6 +197,9 @@ function PullRequestList({ getAccessToken }: GitHubPullRequestsProps) {
     setAfter(null);
     setPreviousCursors([]);
   };
+  const filteredRepositories = repositories.filter((repo) =>
+    repo.fullName.toLowerCase().includes(repositorySearch.trim().toLowerCase()),
+  );
 
   return (
     <div className="github-page">
@@ -181,19 +214,50 @@ function PullRequestList({ getAccessToken }: GitHubPullRequestsProps) {
       {reposError && <section className="data-error" role="alert">{reposError}</section>}
       <section className="panel github-pr-list">
         <div className="github-toolbar">
-          <label>
-            Repository
-            <select
-              value={selectedRepo}
-              onChange={(event) => changeRepo(event.target.value)}
-              disabled={reposLoading || repositories.length === 0}
-            >
-              {repositories.length === 0 && <option value="">No repositories configured</option>}
-              {repositories.map((repo) => (
-                <option key={repo.fullName} value={repo.fullName}>{repo.fullName}</option>
-              ))}
-            </select>
-          </label>
+          {reposLoading ? (
+            <GitHubLoading kind="repositories" />
+          ) : (
+            <>
+              <label>
+                Search repositories
+                <input
+                  type="search"
+                  value={repositorySearch}
+                  onChange={(event) => setRepositorySearch(event.target.value)}
+                  placeholder="Filter organization repositories"
+                  disabled={repositories.length === 0}
+                  style={{ minWidth: 220 }}
+                />
+              </label>
+              <label>
+                Repository ({filteredRepositories.length}/{repositories.length})
+                <select
+                  aria-label="Organization repository"
+                  value={
+                    filteredRepositories.some((repo) => repo.fullName === selectedRepo)
+                      ? selectedRepo
+                      : ""
+                  }
+                  size={Math.min(Math.max(filteredRepositories.length, 1), 6)}
+                  onChange={(event) => changeRepo(event.target.value)}
+                  disabled={repositories.length === 0}
+                >
+                  {filteredRepositories.length === 0 && (
+                    <option value="" disabled>
+                      {repositories.length === 0
+                        ? "No organization repositories available"
+                        : "No repositories match your search"}
+                    </option>
+                  )}
+                  {filteredRepositories.map((repo) => (
+                    <option key={repo.fullName} value={repo.fullName}>
+                      {repo.fullName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           <label>
             State
             <select value={state} onChange={(event) => changeState(event.target.value)}>
@@ -209,11 +273,11 @@ function PullRequestList({ getAccessToken }: GitHubPullRequestsProps) {
             <button className="quiet-button" onClick={() => setRetryKey((key) => key + 1)}>Retry</button>
           </section>
         )}
-        {loading && <div className="github-empty" aria-live="polite">Loading pull requests…</div>}
-        {!loading && !error && !reposLoading && repositories.length === 0 && (
+        {loading && <GitHubLoading kind="pull-requests" />}
+        {!loading && !error && !reposError && !reposLoading && repositories.length === 0 && (
           <div className="github-empty">No GitHub repositories are configured for this service.</div>
         )}
-        {!loading && !error && repositories.length > 0 && items.length === 0 && (
+        {!loading && !error && selectedRepo && items.length === 0 && (
           <div className="github-empty">No {state} pull requests found in {selectedRepo}.</div>
         )}
         {!loading && items.length > 0 && (
@@ -291,7 +355,7 @@ function PullRequestDetail({ getAccessToken }: GitHubPullRequestsProps) {
       <Link className="back-to-apps" to={`/dashboard/github?repo=${encodeURIComponent(repo)}`}>
         ← Back to pull requests
       </Link>
-      {loading && <section className="welcome-panel">Loading pull request details…</section>}
+      {loading && <GitHubLoading kind="detail" />}
       {error && <section className="data-error" role="alert">{error}</section>}
       {detail && <PullRequestDetailContent detail={detail} />}
     </div>
@@ -305,13 +369,16 @@ function PullRequestDetailContent({ detail }: { detail: PullRequestDetailData })
         <span className="github-pr-number">{detail.repo} #{detail.number}</span>
         <h1>{detail.title}</h1>
         <div className="github-detail-meta">
-          <StatusBadge value={detail.merged ? "MERGED" : detail.state} />
+          <PullRequestStateBadge state={detail.state} merged={detail.merged} />
           {detail.isDraft && <StatusBadge value="DRAFT" />}
           <span>{detail.author?.login ?? "Unknown author"} · Opened {formatDate(detail.createdAt)}</span>
           <a href={detail.url} target="_blank" rel="noreferrer">View on GitHub ↗</a>
         </div>
         <p className="github-branch-line">
-          <code>{detail.headRef}</code> → <code>{detail.baseRef}</code> · {detail.headSha.slice(0, 7)}
+          <BranchName name={detail.headRef} kind="head" />
+          <span aria-hidden="true"> → </span>
+          <BranchName name={detail.baseRef} kind="base" />
+          <span> · {detail.headSha.slice(0, 7)}</span>
         </p>
         <div className="github-labels">
           {detail.labels.map((label) => (
@@ -328,7 +395,11 @@ function PullRequestDetailContent({ detail }: { detail: PullRequestDetailData })
       <div className="github-detail-grid">
         <section className="panel github-detail-main">
           <h2>Description</h2>
-          <div className="github-markdown">{detail.bodyMarkdown || "No description provided."}</div>
+          {detail.bodyMarkdown ? (
+            <MarkdownContent source={detail.bodyMarkdown} className="github-markdown" />
+          ) : (
+            <p className="github-muted">No description provided.</p>
+          )}
           <h2>Files changed <span className="github-count">({detail.files.length})</span></h2>
           <div className="github-files">
             {detail.files.map((file) => (
@@ -340,7 +411,7 @@ function PullRequestDetailContent({ detail }: { detail: PullRequestDetailData })
                   <span className="github-deletions">-{file.deletions}</span>
                 </summary>
                 {file.patch ? (
-                  <pre>{file.patch}</pre>
+                  <PullRequestDiff patch={file.patch} />
                 ) : (
                   <p>{file.truncated ? "Patch unavailable (binary or too large)." : "No patch available."}</p>
                 )}
@@ -372,7 +443,11 @@ function PullRequestDetailContent({ detail }: { detail: PullRequestDetailData })
             {detail.approvals.reviews.map((review, index) => (
               <article className="github-activity" key={`${review.author?.login ?? "review"}-${index}`}>
                 <strong>{review.author?.login ?? "Unknown reviewer"} · {review.state}</strong>
-                <p>{review.body || "No review comment."}</p>
+                {review.body ? (
+                  <MarkdownContent source={review.body} className="github-markdown-compact" />
+                ) : (
+                  <p>No review comment.</p>
+                )}
               </article>
             ))}
           </section>
@@ -383,7 +458,7 @@ function PullRequestDetailContent({ detail }: { detail: PullRequestDetailData })
             ) : detail.conversation.map((comment, index) => (
               <article className="github-activity" key={`${comment.author?.login ?? "comment"}-${index}`}>
                 <strong>{comment.author?.login ?? "Unknown user"} · {formatDate(comment.createdAt)}</strong>
-                <p>{comment.body}</p>
+                <MarkdownContent source={comment.body} className="github-markdown-compact" />
               </article>
             ))}
           </section>
@@ -396,9 +471,10 @@ function PullRequestDetailContent({ detail }: { detail: PullRequestDetailData })
                 <strong>{thread.path}{thread.line ? `:${thread.line}` : ""}</strong>
                 <p>{thread.isResolved ? "Resolved" : "Unresolved"}{thread.isOutdated ? " · outdated" : ""}</p>
                 {thread.comments.map((comment, commentIndex) => (
-                  <p key={`${comment.createdAt}-${commentIndex}`}>
-                    <b>{comment.author?.login ?? "Unknown user"}:</b> {comment.body}
-                  </p>
+                  <div key={`${comment.createdAt}-${commentIndex}`}>
+                    <strong>{comment.author?.login ?? "Unknown user"}</strong>
+                    <MarkdownContent source={comment.body} className="github-markdown-compact" />
+                  </div>
                 ))}
               </article>
             ))}

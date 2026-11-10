@@ -10,6 +10,8 @@ export interface PullRequest {
   repo: string;
   number: number;
   title: string;
+  state: string;
+  merged: boolean;
   isDraft: boolean;
   url: string;
   author: { login: string; avatarUrl: string } | null;
@@ -118,6 +120,8 @@ function isPullRequest(value: unknown): value is PullRequest {
     typeof value.repo === "string" &&
     typeof value.number === "number" &&
     typeof value.title === "string" &&
+    typeof value.state === "string" &&
+    typeof value.merged === "boolean" &&
     typeof value.isDraft === "boolean" &&
     typeof value.url === "string" &&
     (value.author === null ||
